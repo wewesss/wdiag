@@ -1,0 +1,13 @@
+[Retour au README](../../README.fr.md) · [English](../en/development.md)
+
+# Développement
+
+## Compilation
+
+`cargo build --release` à la racine du dépôt produit `target\release\wdiag.exe`. Un script de build compile la crate du hook (`hook`) dans son propre dossier cible et embarque la DLL avec `include_bytes!`, embarque les icônes (`app\wdiag.ico`, et `wdiag-update.ico` pour le badge ; régénérez les deux avec `tools\make-icons.ps1`) et charge `winhttp.dll` en différé. `cargo test -p wdiag` lance les tests unitaires (analyseur et validation des traductions, versions, règles de signature avec une vraie signature minisign, revalidation de la terminaison de processus).
+
+## Tests
+
+`powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\e2e\run.ps1` compile, puis exécute 16 scénarios : les 10 d'origine (positif, reprise après plantage, négatif, réessai bloqué puis annulation, panneau d'état, menu contextuel, terminaison élevée, analyse élevée, installation/mise à jour/désinstallation, chemin exact via le hook) et `install-consent` (case décochée par défaut et respectée), `offline` (réglage réseau désactivé : installation, boîte de remplacement, réessai et terminaison passent avec zéro connexion et sans WinHTTP chargé), `translation` (cache utilisé, entrées invalides écartées clé par clé, discordance de marqueurs rejetée, rafraîchissement distant avec ETag, un serveur qui ne répond pas ne retarde jamais la fenêtre), `tray` (icône enregistrée, menu, ré-enregistrement après un `TaskbarCreated` simulé, éléments de langue et de réseau), `update` (une mise à jour signée s'installe ; mauvaise signature, autre clé, mauvais commentaire de confiance, ancienne version rejouée refusés ; anti-retour arrière de `--update`) et `uninstall-dll-in-use` (nettoyage RunOnce). Les scénarios réseau parlent à un serveur HTTP local sur `127.0.0.1`, jamais à GitHub ; `update` nécessite `minisign` dans le PATH (il signe avec des clés jetables) et compile un second exe en version 0.99.0 dans le dossier de travail `-Root`. Il n'utilise que des éléments de test `wdiag-test-` dans le dossier de travail `-Root`, un dossier d'installation de test et une arborescence de registre de test, sauvegarde et restaure les vraies clés de hook et le texte du presse-papiers, et vérifie à la fin que les vraies clés `Run`, `Uninstall`, `Classes` et `Softwarewdiag` ainsi que `%LOCALAPPDATA%` sont inchangés.
+
+Par défaut, les scénarios s'exécutent sur un bureau privé : aucune fenêtre n'apparaît à l'écran et un watcher que vous lancez vous-même ne voit jamais les boîtes de test. `-Only a,b` exécute un sous-ensemble, `-SkipBuild` saute la compilation.

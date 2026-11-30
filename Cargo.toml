@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = ["app", "hook"]
+default-members = ["app"]
+exclude = ["tools/spike-b"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
