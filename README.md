@@ -4,6 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/wewesss/wdiag/releases"><img src="https://img.shields.io/github/v/release/wewesss/wdiag" alt="Latest release"></a>
+  <a href="https://github.com/wewesss/wdiag/releases"><img src="https://img.shields.io/github/downloads/wewesss/wdiag/total" alt="Downloads"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4" alt="Platform: Windows 10/11">
   <img src="https://img.shields.io/badge/written%20in-Rust-orange" alt="Written in Rust">
