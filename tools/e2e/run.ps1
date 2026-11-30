@@ -29,7 +29,10 @@ function Invoke-Build {
 }
 
 $AllTests = @('positive', 'crash-recovery', 'negative', 'retry-blocked-then-cancel', 'status-panel', 'context-menu', 'elevated-kill', 'elevated-scan', 'install', 'hook-exact-path', 'install-consent', 'offline', 'translation', 'tray', 'update', 'uninstall-dll-in-use')
-$VariantVersion = '0.99.0'
+$VersionMajor = [int]($Version.Split('.')[0])
+# The variant must always be newer than the built version, and the guard version newer than the variant.
+$VariantVersion = "$($VersionMajor + 1).0.0"
+$NewerThanVariant = "$($VersionMajor + 2).0.0"
 $VariantExe = Join-Path $Root "variant\wdiag-$VariantVersion.exe"
 
 function Invoke-VariantBuild {
@@ -1608,57 +1611,57 @@ zzz.unknown = "x"
       $d.no_update_menu_item_when_not_newer = -not (Get-MenuEntry $m 901)
       Close-TrayMenu $m $pid0
 
-      Publish-Release 'v0.99.0' $VariantExe $good 'wdiag 0.99.0' -Tamper
-      Set-Latest 'v0.99.0'
+      Publish-Release "v$VariantVersion" $VariantExe $good "wdiag $VariantVersion" -Tamper
+      Set-Latest "v$VariantVersion"
       $d.newer_check_done = Invoke-Check $e $win
-      $d.newer_offered = ((Get-LastAvailable $e) -eq '0.99.0')
-      $d.badge_logged = [bool](Wait-Until { (Count-Log $e 'tray-modify ok=true update=0.99.0') -ge 1 } 5)
+      $d.newer_offered = ((Get-LastAvailable $e) -eq $VariantVersion)
+      $d.badge_logged = [bool](Wait-Until { (Count-Log $e "tray-modify ok=true update=$VariantVersion") -ge 1 } 5)
       $d.badge_sent_to_shell = (@($script:FakeTray.Snapshot() | Where-Object { $_ -eq 1 }).Count -ge 1)
       $m = Open-TrayMenu $win $pid0
       $item = Get-MenuEntry $m 901
       $d.update_item_text = if ($item) { $item.text } else { $null }
-      $d.update_item_ok = $item -and (($item.text -eq "Update 0.99.0 available $dash Install") -or ($item.text -eq "Mise $([char]0xE0) jour 0.99.0 disponible $dash Installer") -or ($item.text -like '*0.99.0*'))
+      $d.update_item_ok = $item -and (($item.text -eq "Update $VariantVersion available $dash Install") -or ($item.text -eq "Mise $([char]0xE0) jour $VariantVersion disponible $dash Installer") -or ($item.text -like "*$VariantVersion*"))
       Close-TrayMenu $m $pid0
 
       $refusals = @()
       $refusals += Try-Refusal 'tampered-exe' 'signature' $e $win $pid0
-      Publish-Release 'v0.99.0' $VariantExe $other 'wdiag 0.99.0'
+      Publish-Release "v$VariantVersion" $VariantExe $other "wdiag $VariantVersion"
       $refusals += Try-Refusal 'signed-by-another-key' 'signature' $e $win $pid0
-      Publish-Release 'v0.99.0' $VariantExe $good 'wdiag 0.50.0'
+      Publish-Release "v$VariantVersion" $VariantExe $good 'wdiag 0.50.0'
       $refusals += Try-Refusal 'trusted-comment-version-differs-from-tag' 'version' $e $win $pid0
-      Publish-Release 'v0.99.0' $Exe $good "wdiag $Version"
+      Publish-Release "v$VariantVersion" $Exe $good "wdiag $Version"
       $refusals += Try-Refusal 'replayed-older-signed-release' 'version' $e $win $pid0
-      Publish-Release 'v0.99.0' $VariantExe $good 'timestamp:1 file:wdiag.exe'
+      Publish-Release "v$VariantVersion" $VariantExe $good 'timestamp:1 file:wdiag.exe'
       $refusals += Try-Refusal 'trusted-comment-without-version' 'version' $e $win $pid0
-      Remove-Item (Join-Path $script:Srv.dir 'wewesss\wdiag\releases\download\v0.99.0\wdiag.exe.minisig') -Force
+      Remove-Item (Join-Path $script:Srv.dir "wewesss\wdiag\releases\download\v$VariantVersion\wdiag.exe.minisig") -Force
       $refusals += Try-Refusal 'signature-file-missing' 'download' $e $win $pid0
       $d.refusals = $refusals
       $d.all_refused = (@($refusals | Where-Object { -not $_.pass }).Count -eq 0)
       $d.nothing_verified_yet = (Count-Log $e 'update-verified') -eq 0
 
-      Publish-Release 'v0.99.0' $VariantExe $good 'wdiag 0.99.0'
+      Publish-Release "v$VariantVersion" $VariantExe $good "wdiag $VariantVersion"
       Send-TrayCommand $win 901
       $d.verified = [bool](Wait-Until { (Count-Log $e 'update-verified') -ge 1 } 30)
       $d.update_started = [bool](Wait-Until { (Count-Log $e 'update-started') -ge 1 } 10)
-      $d.installed_new_version = [bool](Wait-Until { (Get-RegValue $verKey 'DisplayVersion') -eq '0.99.0' } 40 300)
+      $d.installed_new_version = [bool](Wait-Until { (Get-RegValue $verKey 'DisplayVersion') -eq $VariantVersion } 40 300)
       $w1 = Wait-Until { $x = @(Get-InstalledWatchers $e.inst); if ($x.Count -eq 1 -and [int]$x[0].ProcessId -ne $pid0) { $x } } 20
       $d.new_watcher_running = [bool]$w1
       $d.old_watcher_gone = Wait-Gone $pid0 10
       $d.exe_is_new_build = (Test-Path $exeInst) -and ((Get-Item $exeInst).Length -eq $variantLen)
-      $assets = @(Get-ServerLines | Where-Object { $_ -match 'releases/download/v0\.99\.0/wdiag\.exe(\.minisig)?\|200\|' })
+      $assets = @(Get-ServerLines | Where-Object { $_ -match "releases/download/v$([regex]::Escape($VariantVersion))/wdiag\.exe(\.minisig)?\|200\|" })
       $d.assets_downloaded = $assets.Count -ge 2
 
       $common = @('--quiet', '--no-explorer-restart', '--install-root', $e.inst, '--reg-root', $e.reg)
       $d.guard_equal_exit = Invoke-Exe $VariantExe (@('--update') + $common) 30
-      Set-ItemProperty -LiteralPath $verKey -Name DisplayVersion -Value '1.5.0'
+      Set-ItemProperty -LiteralPath $verKey -Name DisplayVersion -Value $NewerThanVariant
       $d.guard_newer_installed_exit = Invoke-Exe $VariantExe (@('--update') + $common) 30
-      $d.guard_kept_installed_version = (Get-RegValue $verKey 'DisplayVersion') -eq '1.5.0'
-      Set-ItemProperty -LiteralPath $verKey -Name DisplayVersion -Value '0.99.0'
+      $d.guard_kept_installed_version = (Get-RegValue $verKey 'DisplayVersion') -eq $NewerThanVariant
+      Set-ItemProperty -LiteralPath $verKey -Name DisplayVersion -Value $VariantVersion
       $d.guard_downgrade_exit = Invoke-Exe $Exe (@('--update') + $common) 30
       $d.guard_downgrade_kept_exe = (Get-Item $exeInst).Length -eq $variantLen
       Set-ItemProperty -LiteralPath $verKey -Name DisplayVersion -Value '0.5.0'
       $d.guard_upgrade_exit = Invoke-Exe $VariantExe (@('--update') + $common) 40
-      $d.guard_upgrade_version = (Get-RegValue $verKey 'DisplayVersion') -eq '0.99.0'
+      $d.guard_upgrade_version = (Get-RegValue $verKey 'DisplayVersion') -eq $VariantVersion
       Invoke-Exe $VariantExe (@('--uninstall') + $common) 40 | Out-Null
       $d.guard_not_installed_exit = Invoke-Exe $VariantExe (@('--update') + $common) 30
 
