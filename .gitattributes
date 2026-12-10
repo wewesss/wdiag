@@ -1,0 +1,8 @@
+# ghstats: keep tests out of GitHub language statistics
+**/*.test.*      linguist-documentation
+**/*.spec.*      linguist-documentation
+**/*_test.go     linguist-documentation
+**/test/**       linguist-documentation
+**/tests/**      linguist-documentation
+**/__tests__/**  linguist-documentation
+**/e2e/**        linguist-documentation
