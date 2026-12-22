@@ -28,7 +28,7 @@ function Invoke-Build {
   } finally { Pop-Location }
 }
 
-$AllTests = @('positive', 'crash-recovery', 'negative', 'retry-blocked-then-cancel', 'status-panel', 'single-file', 'context-menu', 'elevated-kill', 'elevated-scan', 'install', 'hook-exact-path', 'install-consent', 'offline', 'translation', 'tray', 'update', 'uninstall-dll-in-use')
+$AllTests = @('positive', 'crash-recovery', 'negative', 'retry-blocked-then-cancel', 'status-panel', 'single-file', 'path-unknown', 'context-menu', 'elevated-kill', 'elevated-scan', 'elevated-find', 'install', 'hook-exact-path', 'install-consent', 'offline', 'translation', 'tray', 'update', 'uninstall-dll-in-use')
 $VersionMajor = [int]($Version.Split('.')[0])
 # The variant must always be newer than the built version, and the guard version newer than the variant.
 $VariantVersion = "$($VersionMajor + 1).0.0"
@@ -1093,6 +1093,54 @@ try {
     $d
   }
 
+  Add-Test 'path-unknown' {
+    $name = "$($Prefix)hidden-$Stamp.txt"
+    $dir = Join-Path $SrcDir 'hidden'
+    $file = Join-Path $dir $name
+    $d = [ordered]@{ pass = $false }
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    Set-Content -Path $file -Value 'wdiag-test'
+    $fx = @{ name = $name; dir = $file }
+    $script = Join-Path $Work 'hidden-lock.ps1'
+    Set-Content -Path $script -Encoding UTF8 -Value (@'
+$ErrorActionPreference = 'Stop'
+Add-Type -Namespace WdiagProbe -Name Sec -MemberDefinition @"
+[DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string text, uint revision, out IntPtr descriptor, IntPtr size);
+[DllImport("advapi32.dll", SetLastError = true)] public static extern bool SetKernelObjectSecurity(IntPtr handle, uint information, IntPtr descriptor);
+[DllImport("kernel32.dll")] public static extern IntPtr GetCurrentProcess();
+"@
+$sd = [IntPtr]::Zero
+if (-not [WdiagProbe.Sec]::ConvertStringSecurityDescriptorToSecurityDescriptorW('D:(D;;0x40;;;WD)(A;;GA;;;WD)', 1, [ref]$sd, [IntPtr]::Zero)) { exit 1 }
+if (-not [WdiagProbe.Sec]::SetKernelObjectSecurity([WdiagProbe.Sec]::GetCurrentProcess(), 4, $sd)) { exit 1 }
+$f = [IO.File]::Open('__FILE__', 'Open', 'ReadWrite', 'ReadWrite')
+Start-Sleep 600
+'@.Replace('__FILE__', $file))
+    $fx.lock = Start-Tagged "& ([scriptblock]::Create((Get-Content -Raw '$script')))" $null
+    $d.locked = [bool](Wait-Until { try { [IO.File]::Open($file, 'Open', 'Read', 'None').Dispose(); $false } catch { $true } } 30)
+    $fx.trigger = Start-Tagged "`$s = New-Object -ComObject Shell.Application; `$s.NameSpace('$DstDir').MoveHere('$file', 0); Start-Sleep 600" $null -Sta
+    $Scenarios.Add($fx)
+    $ours = Wait-Until { Get-OurWindow $fx } 20
+    if (-not $ours) { $d.error = 'our window did not appear'; return $d }
+    $admin = [W]::GetDlgItem($ours.hwnd, 207)
+    $d.shown_path = [W]::CtlText([W]::GetDlgItem($ours.hwnd, 102))
+    $d.path_unknown = ($d.shown_path -match '^\(')
+    $d.no_rows = (@(Get-Rows $ours).Count -eq 0)
+    $d.admin_scan_enabled = [W]::IsWindowEnabled($admin)
+    $d.terminate_disabled = -not [W]::IsWindowEnabled([W]::GetDlgItem($ours.hwnd, 201))
+    $d.original_hidden = (@(Get-OrigWins $fx).Count -ge 1) -and ((Get-OrigVisible $fx) -eq 0)
+    Click $ours.hwnd 202
+    $d.retry_started = [bool](Wait-Until { -not [W]::IsWindowEnabled($admin) } 3 20)
+    $d.admin_scan_enabled_again = [bool](Wait-Until { [W]::IsWindowEnabled($admin) } 10)
+    $d.window_still_there = [bool](Get-OurWindow $fx)
+    Stop-Tagged $fx.lock.Id
+    $d.lock_gone = Wait-Gone $fx.lock.Id 10
+    Click $ours.hwnd 202
+    $d.moved = [bool](Wait-Until { (Test-Path (Join-Path $DstDir $name)) -and -not (Test-Path $file) } 12)
+    $d.ui_exited = Wait-Gone $ours.pid 12
+    $d.pass = $d.locked -and $d.path_unknown -and $d.no_rows -and $d.admin_scan_enabled -and $d.terminate_disabled -and $d.original_hidden -and $d.retry_started -and $d.admin_scan_enabled_again -and $d.window_still_there -and $d.lock_gone -and $d.moved -and $d.ui_exited
+    $d
+  }
+
   Add-Test 'context-menu' {
     $d = [ordered]@{ pass = $false }
     $s = Open-Scenario $d "$($Prefix)e2e-$Stamp-e"
@@ -1170,12 +1218,51 @@ try {
         $d.tag = $recv.Tags[0]
         $f = [Text.Encoding]::UTF8.GetString($recv.Got[0]) -split "`0"
         $d.header = $f[0..4] -join ' '
+        $d.path = $f[-1]
         $recs = @(for ($i = 0; $i -lt [int]$f[4]; $i++) { if ($f[5 + 10 * $i] -eq "$($lock.Id)") { $i } })
         $d.lock_listed = $recs.Count -eq 1
         if ($recs.Count -eq 1) { $d.lock_record_kinds = [int]$f[5 + 10 * $recs[0] + 4] }
       }
     } finally { $recv.DestroyHandle() }
-    $d.pass = ($d.exit_code -eq 0) -and ($d.messages -eq 1) -and ($d.tag -eq 1396984919) -and ($d.header -like 'WDIAG-SCAN 1 *') -and $d.lock_listed -and (($d.lock_record_kinds -band 1) -eq 1)
+    $d.pass = ($d.exit_code -eq 0) -and ($d.messages -eq 1) -and ($d.tag -eq 1396984919) -and ($d.header -like 'WDIAG-SCAN 2 *') -and ($d.path -eq $fx.dir) -and $d.lock_listed -and (($d.lock_record_kinds -band 1) -eq 1)
+    $d
+  }
+
+  Add-Test 'elevated-find' {
+    $d = [ordered]@{ pass = $false }
+    $name = "$($Prefix)find-$Stamp.txt"
+    $dir = Join-Path $SrcDir 'find'
+    $file = Join-Path $dir $name
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    Set-Content -Path $file -Value 'wdiag-test'
+    $lock = Start-Tagged "`$f = [IO.File]::Open('$file', 'Open', 'ReadWrite', 'ReadWrite'); Start-Sleep 600" $null
+    $d.locked = [bool](Wait-Until { try { [IO.File]::Open($file, 'Open', 'Read', 'None').Dispose(); $false } catch { $true } } 10)
+    $title = "Suppression d'un $([char]0xE9)l$([char]0xE9)ment de find"
+    $digits = '12' + (Get-Item $file).LastWriteTime.ToString('ddMMyyyyHHmm')
+    $recv = New-Object Recv
+    try {
+      $handle = '{0:x}' -f $recv.Handle.ToInt64()
+      function Invoke-Find([string]$item) {
+        $hex = -join ([Text.Encoding]::UTF8.GetBytes("$title`0$item`0$digits") | ForEach-Object { '{0:x2}' -f $_ })
+        $p = Start-Process $Exe -ArgumentList '--elevated-find', $hex, '--reply', $handle -PassThru -WindowStyle Hidden
+        $null = $p.Handle
+        $end = (Get-Date).AddSeconds(30)
+        while (-not $p.HasExited -and (Get-Date) -lt $end) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 20 }
+        [System.Windows.Forms.Application]::DoEvents()
+        if ($p.HasExited) { $p.ExitCode } else { $null }
+      }
+      $d.exit_code = Invoke-Find $name
+      $d.messages = $recv.Got.Count
+      if ($recv.Got.Count -eq 1) {
+        $f = [Text.Encoding]::UTF8.GetString($recv.Got[0]) -split "`0"
+        $d.path = $f[-1]
+        $recs = @(for ($i = 0; $i -lt [int]$f[4]; $i++) { if ($f[5 + 10 * $i] -eq "$($lock.Id)") { $i } })
+        $d.lock_listed = $recs.Count -eq 1
+      }
+      $d.nobody_exit_code = Invoke-Find "$($Prefix)nobody.txt"
+      $d.nobody_new_messages = $recv.Got.Count - $d.messages
+    } finally { $recv.DestroyHandle() }
+    $d.pass = $d.locked -and ($d.exit_code -eq 0) -and ($d.messages -eq 1) -and ($d.path -eq $file) -and $d.lock_listed -and ($d.nobody_exit_code -eq 3) -and ($d.nobody_new_messages -eq 0)
     $d
   }
 

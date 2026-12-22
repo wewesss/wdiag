@@ -76,6 +76,12 @@ fn main() {
             None => std::process::exit(2),
         }
     }
+    if let Some(query) = args.get("--elevated-find") {
+        match args.hex("--reply") {
+            Some(reply) => std::process::exit(elevated::find_reply(&query, reply)),
+            None => std::process::exit(2),
+        }
+    }
     if args.has("--ui") {
         let parsed = (|| {
             Some(ui::Args {

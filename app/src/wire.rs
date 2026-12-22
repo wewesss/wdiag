@@ -6,11 +6,12 @@ use crate::scan::{Holder, ScanResult};
 pub const TAG: usize = 0x5344_4C57;
 pub const MAX_BYTES: usize = 2 << 20;
 const MAX_HOLDERS: usize = 2048;
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const KIND_BITS: u8 = 7;
 
 pub struct Message {
     pub helper_pid: u32,
+    pub path: String,
     pub result: ScanResult,
 }
 
@@ -32,19 +33,21 @@ fn record(h: &Holder) -> String {
     .join("\0")
 }
 
-pub fn encode(helper_pid: u32, r: &ScanResult) -> Vec<u8> {
+pub fn encode(helper_pid: u32, path: &str, r: &ScanResult) -> Vec<u8> {
+    let path = path.replace('\0', " ");
+    let room = MAX_BYTES.saturating_sub(128 + path.len() + 1);
     let mut body = String::new();
     let mut count = 0;
     for h in r.holders.iter().take(MAX_HOLDERS) {
         let rec = record(h);
-        if body.len() + rec.len() + 1 > MAX_BYTES - 128 {
+        if body.len() + rec.len() + 1 > room {
             break;
         }
         body.push('\0');
         body.push_str(&rec);
         count += 1;
     }
-    format!("WDIAG-SCAN\0{VERSION}\0{helper_pid}\0{}\0{count}{body}", r.not_inspectable).into_bytes()
+    format!("WDIAG-SCAN\0{VERSION}\0{helper_pid}\0{}\0{count}{body}\0{path}", r.not_inspectable).into_bytes()
 }
 
 fn opt(s: &str) -> Option<String> {
@@ -88,5 +91,9 @@ pub fn decode(b: &[u8]) -> Option<Message> {
     let not_inspectable = f.next()?.parse().ok()?;
     let count: usize = f.next()?.parse().ok().filter(|c| *c <= MAX_HOLDERS)?;
     let holders = (0..count).map(|_| holder(&mut f)).collect::<Option<Vec<_>>>()?;
-    f.next().is_none().then_some(Message { helper_pid, result: ScanResult { holders, not_inspectable } })
+    let path = f.next()?.to_string();
+    f.next().is_none().then_some(Message { helper_pid, path, result: ScanResult { holders, not_inspectable } })
 }
+
+#[cfg(test)]
+mod tests;

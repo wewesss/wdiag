@@ -7,10 +7,11 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use windows::core::{Interface, HSTRING, PCWSTR, PWSTR};
+use windows::core::{w, Interface, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
 use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, DATE_SHORTDATE, TIME_NOSECONDS};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Shell::{
@@ -18,6 +19,7 @@ use windows::Win32::UI::Shell::{
     SFBS_FLAGS_ROUND_TO_NEAREST_DISPLAYED_DIGIT, SFBS_FLAGS_TRUNCATE_UNDISPLAYED_DECIMAL_DIGITS, SHFILEINFOW,
     SHGFI_DISPLAYNAME,
 };
+use windows::Win32::UI::WindowsAndMessaging::LoadStringW;
 
 use crate::scan;
 use crate::uia::digits;
@@ -149,6 +151,9 @@ fn date_is(p: &Path, want: &str) -> bool {
 
 fn size_is(p: &Path, want: &str) -> bool {
     let Ok(m) = std::fs::metadata(p) else { return false };
+    if m.is_dir() {
+        return false;
+    }
     let shown = |flags: SFBS_FLAGS| {
         let mut buf = [0u16; 64];
         unsafe { StrFormatByteSizeEx(m.len(), flags, &mut buf) }.ok()?;
@@ -167,10 +172,10 @@ fn only(mut v: Vec<PathBuf>) -> Option<PathBuf> {
 
 // Some file types show no date (pictures, music): the size and the source folder named in the
 // title decide then. Two equally good candidates resolve to nothing.
-fn held_file(title: &str, item: &str, want: &str) -> Option<PathBuf> {
+pub fn held_item(title: &str, item: &str, want: &str) -> Option<PathBuf> {
     let item = item.to_lowercase();
     let is = |s: Option<&std::ffi::OsStr>| s.is_some_and(|s| s.to_string_lossy().to_lowercase() == item);
-    let held = scan::held_files(|p| is(p.file_name()) || is(p.file_stem()));
+    let held = scan::held_items(|p| is(p.file_name()) || is(p.file_stem()));
     let dated: Vec<PathBuf> = held.iter().filter(|p| date_is(p, want)).cloned().collect();
     let in_title = |p: &PathBuf| p.ancestors().skip(1).any(|a| folder_in_title(title, a));
     match dated.len() {
@@ -201,5 +206,32 @@ pub fn resolve(title: &str, item: &str, props: &str, hint_dir: Option<&str>) -> 
     let mut seen = BTreeSet::new();
     folders.retain(|f| seen.insert(f.to_string_lossy().to_lowercase()));
     only(folders.iter().filter_map(|f| item_in(f, item)).filter(|p| date_is(p, &want)).collect())
-        .or_else(|| held_file(title, item, &want))
+        .or_else(|| held_item(title, item, &want))
 }
+
+fn in_use_texts() -> Vec<String> {
+    let mut out = Vec::new();
+    unsafe {
+        let Ok(shell) = GetModuleHandleW(w!("shell32.dll")) else { return out };
+        for id in 16811..=16818 {
+            let mut buf = [0u16; 512];
+            let n = LoadStringW(Some(shell.into()), id, PWSTR(buf.as_mut_ptr()), buf.len() as i32);
+            if n > 0 {
+                out.push(String::from_utf16_lossy(&buf[..n as usize]));
+            }
+        }
+    }
+    out
+}
+
+pub fn says_in_use(desc: &str) -> bool {
+    let desc = desc.replace("\r\n", "\n");
+    in_use_texts().iter().any(|text| {
+        let text = text.replace("\r\n", "\n");
+        let part = text.split("%1").next().unwrap_or("").trim();
+        !part.is_empty() && desc.trim_start().starts_with(part)
+    })
+}
+
+#[cfg(test)]
+mod tests;
