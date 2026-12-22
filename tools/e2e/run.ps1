@@ -28,7 +28,7 @@ function Invoke-Build {
   } finally { Pop-Location }
 }
 
-$AllTests = @('positive', 'crash-recovery', 'negative', 'retry-blocked-then-cancel', 'status-panel', 'context-menu', 'elevated-kill', 'elevated-scan', 'install', 'hook-exact-path', 'install-consent', 'offline', 'translation', 'tray', 'update', 'uninstall-dll-in-use')
+$AllTests = @('positive', 'crash-recovery', 'negative', 'retry-blocked-then-cancel', 'status-panel', 'single-file', 'context-menu', 'elevated-kill', 'elevated-scan', 'install', 'hook-exact-path', 'install-consent', 'offline', 'translation', 'tray', 'update', 'uninstall-dll-in-use')
 $VersionMajor = [int]($Version.Split('.')[0])
 # The variant must always be newer than the built version, and the guard version newer than the variant.
 $VariantVersion = "$($VersionMajor + 1).0.0"
@@ -1062,6 +1062,34 @@ try {
     $d.moved = (Test-Path (Join-Path $DstDir $name)) -and -not (Test-Path (Join-Path $SrcDir $name))
     $d.lock_gone = $fx.lock.HasExited
     $d.pass = [bool]$panel -and $d.docked_below -and $d.head_line_ok -and $d.compact -and $d.reached_done -and $closed -and ($d.closed_after_done_ms -ge 1500) -and $d.moved -and $d.lock_gone
+    $d
+  }
+
+  Add-Test 'single-file' {
+    $name = "$($Prefix)file-$Stamp.txt"
+    $dir = Join-Path $SrcDir 'files'
+    $file = Join-Path $dir $name
+    $d = [ordered]@{ pass = $false }
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    Set-Content -Path $file -Value 'wdiag-test'
+    # Modified long after its creation, so only the modification date shown in the tile can match.
+    (Get-Item $file).CreationTime = (Get-Date).AddDays(-3)
+    $fx = @{ name = $name; dir = $file }
+    $fx.lock = Start-Tagged "`$f = [IO.File]::Open('$file', 'Open', 'ReadWrite', 'ReadWrite'); Start-Sleep 600" $null
+    $d.locked = [bool](Wait-Until { try { [IO.File]::Open($file, 'Open', 'Read', 'None').Dispose(); $false } catch { $true } } 10)
+    $fx.trigger = Start-Tagged "`$s = New-Object -ComObject Shell.Application; `$s.NameSpace('$DstDir').MoveHere('$file', 0); Start-Sleep 600" $null -Sta
+    $Scenarios.Add($fx)
+    $ours = Wait-Until { Get-OurWindow $fx } 20
+    if (-not $ours) { $d.error = 'our window did not appear'; return $d }
+    $d.shown_path = [W]::CtlText([W]::GetDlgItem($ours.hwnd, 102))
+    $d.exact_path = ($d.shown_path -eq $file)
+    $row = Wait-Until { Get-Rows $ours | Where-Object { $_.process -match "PID $($fx.lock.Id)$" } | Select-Object -First 1 } 15
+    if (-not $row) { $d.error = 'lock PID not listed'; return $d }
+    if (-not (Confirm-Terminate $ours $row $d)) { $d.error = 'confirmation box did not appear'; return $d }
+    $d.moved = [bool](Wait-Until { (Test-Path (Join-Path $DstDir $name)) -and -not (Test-Path $file) } 10)
+    $d.lock_gone = $fx.lock.HasExited
+    $d.ui_exited = Wait-Gone $ours.pid 12
+    $d.pass = $d.locked -and $d.exact_path -and $d.checked -and $d.moved -and $d.lock_gone -and $d.ui_exited
     $d
   }
 

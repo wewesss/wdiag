@@ -97,7 +97,7 @@ Paramètres > Applications > wdiag > Désinstaller, ou `wdiag.exe --uninstall`, 
 
 ## ⚠️ Limites connues
 
-- Le hook de l'Explorateur couvre les **dossiers** seulement ; un fichier seul est retrouvé par son nom, sa date de création et les fenêtres de l'Explorateur ouvertes.
+- Le hook de l'Explorateur couvre les **dossiers** seulement ; un fichier seul est retrouvé parmi les fichiers que les processus tiennent ouverts, puis vérifié avec la taille, la date et le dossier source affichés par Windows. Si son détenteur n'est pas inspectable sans droits administrateur et qu'aucune fenêtre de l'Explorateur n'affiche son dossier, la boîte de Windows reste.
 - Les processus lancés en administrateur restent masqués tant que vous ne cliquez pas sur **Analyser en administrateur**.
 
 → La liste complète : [`docs/fr/usage.md#limites`](./docs/fr/usage.md#limites)
@@ -109,7 +109,7 @@ Paramètres > Applications > wdiag > Désinstaller, ou `wdiag.exe --uninstall`, 
 ```sh
 cargo build --release      # target\release\wdiag.exe, DLL de hook intégrée
 cargo test -p wdiag        # tests unitaires
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\run.ps1   # 16 scénarios de bout en bout
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\run.ps1   # 17 scénarios de bout en bout
 ```
 
 → [`docs/fr/development.md`](./docs/fr/development.md) · [`docs/fr/feasibility.md`](./docs/fr/feasibility.md)

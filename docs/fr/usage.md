@@ -59,7 +59,7 @@ wdiag.exe --watch                 run the watcher without installing
 
 ## Limites
 
-- Le hook ne couvre que les dossiers (`Directory`). Pour les fichiers isolés, le chemin est quand même résolu à partir du nom de l'élément, de la date de création et des fenêtres de l'Explorateur ouvertes.
+- Le hook ne couvre que les dossiers (`Directory`). Un fichier seul est retrouvé parmi les fichiers que les processus tiennent ouverts, puis vérifié avec la taille, la date et le dossier source affichés par Windows. Si son détenteur n'est pas inspectable sans droits administrateur et qu'aucune fenêtre de l'Explorateur n'affiche son dossier, la boîte de Windows reste.
 - Les processus lancés en administrateur (ou protégés) ne sont pas inspectables sans droits administrateur. Un détenteur parmi eux reste masqué tant que vous ne cliquez pas sur « Analyser en administrateur » ; les processus système protégés restent masqués même alors.
 - L'Explorateur lit la liste des hooks de copie une fois par processus, donc la première installation le redémarre. Sans le hook, wdiag continue de fonctionner grâce à la résolution par nom et par date.
 - Le panneau affiche « Done » quand la tuile Windows a disparu et que le dossier source n'existe plus, et « Cancelled » quand la tuile a disparu et que la source est toujours là. Une copie laisse sa source en place, donc une copie est signalée « Done » dès que la tuile a disparu.

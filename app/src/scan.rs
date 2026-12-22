@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::c_void;
 use std::mem::size_of;
+use std::path::{Path, PathBuf};
 use std::ptr::{addr_of, null_mut};
 
 use windows::core::{Owned, HSTRING};
@@ -172,18 +173,17 @@ fn processes() -> BTreeMap<u32, Proc> {
     map
 }
 
-fn module_hits(pid: u32, target_lower: &str) -> Option<bool> {
+fn module_paths(pid: u32) -> Option<Vec<String>> {
     unsafe {
         let snap = Owned::new(CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid).ok()?);
         let mut m = MODULEENTRY32W { dwSize: size_of::<MODULEENTRY32W>() as u32, ..Default::default() };
+        let mut paths = Vec::new();
         let mut ok = Module32FirstW(*snap, &mut m).is_ok();
         while ok {
-            if is_under(&from_wide(&m.szExePath).to_lowercase(), target_lower) {
-                return Some(true);
-            }
+            paths.push(from_wide(&m.szExePath));
             ok = Module32NextW(*snap, &mut m).is_ok();
         }
-        Some(false)
+        Some(paths)
     }
 }
 
@@ -254,7 +254,7 @@ pub fn is_protected(pid: u32, exe: &str) -> bool {
     )
 }
 
-fn handle_hit(src: HANDLE, e: &HandleEntryEx, target_lower: &str) -> Option<u8> {
+fn disk_handle(src: HANDLE, e: &HandleEntryEx) -> Option<(Owned<HANDLE>, String)> {
     unsafe {
         let mut dup = HANDLE::default();
         DuplicateHandle(src, HANDLE(e.handle as *mut c_void), GetCurrentProcess(), &mut dup, 0, false, DUPLICATE_SAME_ACCESS)
@@ -264,17 +264,58 @@ fn handle_hit(src: HANDLE, e: &HandleEntryEx, target_lower: &str) -> Option<u8> 
             return None;
         }
         let p = final_path(*dup)?;
-        if !is_under(&p.to_lowercase(), target_lower) {
-            return None;
-        }
-        let mut info = BY_HANDLE_FILE_INFORMATION::default();
-        let is_dir = if GetFileInformationByHandle(*dup, &mut info).is_ok() {
-            info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0
-        } else {
-            std::fs::metadata(&p).map(|m| m.is_dir()).unwrap_or(false)
-        };
-        Some(if is_dir { DIR } else { FILE })
+        Some((dup, p))
     }
+}
+
+fn handle_kind(h: HANDLE, path: &str) -> u8 {
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    let is_dir = if unsafe { GetFileInformationByHandle(h, &mut info) }.is_ok() {
+        info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0
+    } else {
+        std::fs::metadata(path).map(|m| m.is_dir()).unwrap_or(false)
+    };
+    if is_dir { DIR } else { FILE }
+}
+
+// Calls `f` for every disk handle and returns the processes that could not be inspected.
+fn each_disk_handle(mut f: impl FnMut(u32, HANDLE, &str)) -> Result<BTreeSet<u32>, String> {
+    let self_pid = unsafe { GetCurrentProcessId() } as usize;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let probe = open_path(&exe.to_string_lossy()).ok_or("probe handle")?;
+    let table = unsafe { query_handles() }?;
+    let file_type = table
+        .iter()
+        .find(|e| e.pid == self_pid && e.handle == probe.0 as usize)
+        .map(|e| e.type_index)
+        .ok_or("file object type index")?;
+    drop(probe);
+
+    let mut opened: BTreeMap<usize, Option<Owned<HANDLE>>> = BTreeMap::new();
+    for e in table.iter().filter(|e| e.type_index == file_type && e.pid != self_pid) {
+        let src = opened.entry(e.pid).or_insert_with(|| open_process(PROCESS_DUP_HANDLE, e.pid as u32));
+        let Some(src) = src else { continue };
+        if let Some((h, path)) = disk_handle(**src, e) {
+            f(e.pid as u32, *h, &path);
+        }
+    }
+    Ok(opened.iter().filter(|(_, h)| h.is_none()).map(|(p, _)| *p as u32).collect())
+}
+
+pub fn held_files(wanted: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
+    let mut found: BTreeMap<String, PathBuf> = BTreeMap::new();
+    let mut keep = |p: &str| {
+        if wanted(Path::new(p)) {
+            found.insert(p.to_lowercase(), PathBuf::from(p));
+        }
+    };
+    let _ = each_disk_handle(|_, _, p| keep(p));
+    for pid in processes().into_keys().filter(|&p| p != 0 && p != 4) {
+        for m in module_paths(pid).unwrap_or_default() {
+            keep(&m);
+        }
+    }
+    found.into_values().filter(|p| p.is_file()).collect()
 }
 
 pub fn scan(target: &str) -> Result<ScanResult, String> {
@@ -285,34 +326,20 @@ pub fn scan(target: &str) -> Result<ScanResult, String> {
         let target_lower = resolved.to_lowercase();
         let self_pid = GetCurrentProcessId();
 
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let probe = open_path(&exe.to_string_lossy()).ok_or("probe handle")?;
-        let table = query_handles()?;
-        let file_type = table
-            .iter()
-            .find(|e| e.pid == self_pid as usize && e.handle == probe.0 as usize)
-            .map(|e| e.type_index)
-            .ok_or("file object type index")?;
-        drop(probe);
-
-        let procs = processes();
         let mut hits: BTreeMap<u32, u8> = BTreeMap::new();
-        let mut opened: BTreeMap<usize, Option<Owned<HANDLE>>> = BTreeMap::new();
-
-        for e in table.iter().filter(|e| e.type_index == file_type && e.pid != self_pid as usize) {
-            let src = opened.entry(e.pid).or_insert_with(|| open_process(PROCESS_DUP_HANDLE, e.pid as u32));
-            let Some(src) = src else { continue };
-            if let Some(kind) = handle_hit(**src, e, &target_lower) {
-                *hits.entry(e.pid as u32).or_default() |= kind;
+        let mut denied = each_disk_handle(|pid, h, path| {
+            if is_under(&path.to_lowercase(), &target_lower) {
+                *hits.entry(pid).or_default() |= handle_kind(h, path);
             }
-        }
-        let mut denied: BTreeSet<u32> = opened.iter().filter(|(_, h)| h.is_none()).map(|(p, _)| *p as u32).collect();
-        drop(opened);
+        })?;
+        let procs = processes();
 
         for &pid in procs.keys().filter(|&&p| p != 0 && p != 4 && p != self_pid) {
-            match module_hits(pid, &target_lower) {
-                Some(true) => *hits.entry(pid).or_default() |= MODULE,
-                Some(false) => {}
+            match module_paths(pid) {
+                Some(m) if m.iter().any(|p| is_under(&p.to_lowercase(), &target_lower)) => {
+                    *hits.entry(pid).or_default() |= MODULE
+                }
+                Some(_) => {}
                 None => {
                     denied.insert(pid);
                 }
