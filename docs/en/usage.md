@@ -59,7 +59,7 @@ wdiag.exe --watch                 run the watcher without installing
 
 ## Limits
 
-- The hook covers folders only (`Directory`). For single files the path is still resolved from the item name, the creation date and the open Explorer windows.
+- The hook covers folders only (`Directory`). A single file is found among the files that processes hold open, then checked against the size, date and source folder shown by Windows. If its holder cannot be inspected without administrator rights and no Explorer window shows its folder, the Windows dialog stays.
 - Processes running as administrator (or protected) cannot be inspected without administrator rights. A holder among them stays hidden until you click "Scan as administrator"; protected system processes stay hidden even then.
 - Explorer reads the copy hook list once per process, so the first install restarts it. Without the hook, wdiag keeps working through the name and date resolution.
 - The panel says "Done" when the Windows tile is gone and the source folder no longer exists, and "Cancelled" when the tile is gone and the source is still there. A copy leaves its source in place, so a copy is reported "Done" as soon as the tile is gone.

@@ -149,7 +149,7 @@ const VERBS: [(Verb, &str, &str); 5] = [
     (Verb::Copy, "copie", "copying"),
     (Verb::Recycle, "recyclage", "recycling"),
     (Verb::Delete, "suppression", "deleting"),
-    (Verb::Rename, "renommage", "renaming"),
+    (Verb::Rename, "changement de nom", "renaming"),
 ];
 
 impl Verb {

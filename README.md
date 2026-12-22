@@ -98,7 +98,7 @@ Settings > Apps > wdiag > Uninstall, or `wdiag.exe --uninstall`, or **Uninstall.
 
 ## ⚠️ Known limits
 
-- The Explorer hook covers **folders** only; single files are resolved from the name, creation date and open Explorer windows.
+- The Explorer hook covers **folders** only; a single file is found among the files that processes hold open, then checked against the size, date and source folder shown by Windows. If its holder cannot be inspected without administrator rights and no Explorer window shows its folder, the Windows dialog stays.
 - Processes running as administrator are hidden until you click **Scan as administrator**.
 
 → All of them: [`docs/en/usage.md#limits`](./docs/en/usage.md#limits)
@@ -110,7 +110,7 @@ Settings > Apps > wdiag > Uninstall, or `wdiag.exe --uninstall`, or **Uninstall.
 ```sh
 cargo build --release      # target\release\wdiag.exe, hook DLL embedded
 cargo test -p wdiag        # unit tests
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\run.ps1   # 16 end-to-end scenarios
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e\run.ps1   # 17 end-to-end scenarios
 ```
 
 → [`docs/en/development.md`](./docs/en/development.md) · [`docs/en/feasibility.md`](./docs/en/feasibility.md)
