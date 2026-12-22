@@ -302,11 +302,13 @@ fn each_disk_handle(mut f: impl FnMut(u32, HANDLE, &str)) -> Result<BTreeSet<u32
     Ok(opened.iter().filter(|(_, h)| h.is_none()).map(|(p, _)| *p as u32).collect())
 }
 
-pub fn held_files(wanted: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
+pub fn held_items(wanted: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
     let mut found: BTreeMap<String, PathBuf> = BTreeMap::new();
     let mut keep = |p: &str| {
-        if wanted(Path::new(p)) {
-            found.insert(p.to_lowercase(), PathBuf::from(p));
+        for a in Path::new(p).ancestors() {
+            if wanted(a) {
+                found.insert(a.to_string_lossy().to_lowercase(), a.to_path_buf());
+            }
         }
     };
     let _ = each_disk_handle(|_, _, p| keep(p));
@@ -315,7 +317,7 @@ pub fn held_files(wanted: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
             keep(&m);
         }
     }
-    found.into_values().filter(|p| p.is_file()).collect()
+    found.into_values().filter(|p| p.exists()).collect()
 }
 
 pub fn scan(target: &str) -> Result<ScanResult, String> {

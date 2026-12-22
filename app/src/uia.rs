@@ -16,6 +16,7 @@ pub struct Tile {
     pub title: String,
     pub item: String,
     pub props: String,
+    pub desc: String,
     pub retry: Option<IUIAutomationElement>,
     pub cancel: Option<IUIAutomationElement>,
 }
@@ -71,6 +72,7 @@ impl Uia {
                     title: t.CurrentName().map(|b| b.to_string()).unwrap_or_default(),
                     item: clean_name(&self.text(&t, "eltItemName")),
                     props: digits(&self.text(&t, "eltItemProps")),
+                    desc: self.text(&t, "eltInterruptDescription"),
                     retry: self.by_id(&t, "eltInterruptRetryBtn"),
                     cancel: self.by_id(&t, "eltInterruptCancelBtn"),
                 });

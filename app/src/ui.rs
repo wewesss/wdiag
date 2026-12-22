@@ -432,8 +432,13 @@ fn create_controls(app: &mut App) {
         app.dpi = GetDpiForWindow(app.hwnd).max(96);
         child(app, w!("STATIC"), &app.desc, 0, 0, ID_DESC);
         let edit = WS_TABSTOP.0 | ES_READONLY as u32 | ES_AUTOHSCROLL as u32;
-        child(app, w!("EDIT"), &app.ctx.path, edit, WS_EX_CLIENTEDGE.0, ID_PATH);
-        child(app, w!("STATIC"), &t("ui.analyzing"), 0, 0, ID_STATUS);
+        let (path, status) = if app.ctx.path.is_empty() {
+            (t("ui.path_unknown"), t("ui.path_hint"))
+        } else {
+            (app.ctx.path.clone(), t("ui.analyzing"))
+        };
+        child(app, w!("EDIT"), &path, edit, WS_EX_CLIENTEDGE.0, ID_PATH);
+        child(app, w!("STATIC"), &status, 0, 0, ID_STATUS);
         let list_style = WS_TABSTOP.0 | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS;
         let list = child(app, WC_LISTVIEWW, "", list_style, WS_EX_CLIENTEDGE.0, ID_LIST);
         let ext = LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER;
@@ -455,9 +460,7 @@ fn create_controls(app: &mut App) {
         }
         let _ = ShowWindow(ctl(app, ID_CLOSE), SW_HIDE);
         apply_font(app);
-        for id in [ID_TERMINATE, ID_ADMIN_KILL, ID_ADMIN_SCAN] {
-            enable(ctl(app, id), false);
-        }
+        update_buttons(app);
         layout(app);
         // UIPI message filter: accepts the WM_COPYDATA sent by the elevated scan helper.
         let _ = ChangeWindowMessageFilterEx(app.hwnd, WM_COPYDATA, MSGFLT_ALLOW, None);
@@ -479,7 +482,8 @@ fn checked_holders(app: &App, admin: bool) -> Vec<&Holder> {
 fn update_buttons(app: &App) {
     enable(ctl(app, ID_TERMINATE), !app.busy && !checked_holders(app, false).is_empty());
     enable(ctl(app, ID_ADMIN_KILL), !app.busy && !checked_holders(app, true).is_empty());
-    enable(ctl(app, ID_ADMIN_SCAN), !app.busy && app.not_inspectable > 0 && !app.admin_scanned);
+    let wanted = app.ctx.path.is_empty() || app.not_inspectable > 0;
+    enable(ctl(app, ID_ADMIN_SCAN), !app.busy && !app.admin_scanned && wanted);
 }
 
 fn set_busy(app: &mut App, busy: bool, status: Option<&str>) {
@@ -583,6 +587,9 @@ fn post<T>(ui: isize, msg: u32, v: T) {
 }
 
 fn rescan(ctx: &Ctx, ui: isize) {
+    if ctx.path.is_empty() {
+        return;
+    }
     post(ui, WM_APP_SCAN, scan::scan(&ctx.path));
 }
 
@@ -648,6 +655,9 @@ fn verdict(ctx: &Ctx) -> bool {
 }
 
 fn finish(ctx: &Ctx, ui: isize, head: &str, at: &mut Option<Instant>) -> Outcome {
+    if ctx.path.is_empty() {
+        return Outcome::Quit { code: 0, restore: false };
+    }
     enter(ui, head, at);
     let done = verdict(ctx);
     if let Some(since) = *at {
@@ -735,10 +745,17 @@ fn run_job(ctx: &Ctx, job: Job, ui: isize) -> Outcome {
     match job {
         Job::Cancel => cancel_flow(ctx),
         Job::Retry => retry_flow(ctx, ui, ""),
-        Job::AdminScan => match elevated::scan_as_admin(&ctx.path, ui) {
-            Ok(()) => Outcome::Ready(None),
-            Err(e) => Outcome::Ready(Some(admin_message(&e))),
-        },
+        Job::AdminScan => {
+            let result = if ctx.path.is_empty() {
+                elevated::find_as_admin(&ctx.title, &ctx.name, &ctx.props, ui)
+            } else {
+                elevated::scan_as_admin(&ctx.path, ui)
+            };
+            match result {
+                Ok(()) => Outcome::Ready(None),
+                Err(e) => Outcome::Ready(Some(admin_message(&e))),
+            }
+        }
         Job::Terminate(targets, admin) => {
             let mut done = Vec::new();
             let blocked = if admin {
@@ -1165,6 +1182,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let expected = elevated::EXPECTED_PID.load(Ordering::SeqCst);
             match wire::decode(std::slice::from_raw_parts(cds.lpData as *const u8, len)) {
                 Some(m) if expected != 0 && m.helper_pid == expected => {
+                    if app.ctx.path.is_empty() {
+                        if m.path.is_empty() {
+                            return LRESULT(0);
+                        }
+                        app.ctx.path = m.path.clone();
+                        set_text(ctl(app, ID_PATH), &app.ctx.path);
+                    }
                     merge_admin_scan(app, m);
                     LRESULT(1)
                 }
@@ -1202,21 +1226,24 @@ pub fn run(a: Args) -> i32 {
     }
     let orig = HWND(a.hwnd as *mut c_void);
     let mut ctx = Ctx { orig: a.hwnd, name: a.name.clone(), props: a.props.clone(), ..Default::default() };
-    let title_tile = {
+    let (title_tile, tile_desc) = {
         let Ok(uia) = Uia::new() else { return 1 };
         match matching(&uia, &ctx) {
-            Ok(mut m) if m.len() == 1 && m[0].locked() => m.pop().unwrap().title,
+            Ok(mut m) if m.len() == 1 && m[0].locked() => {
+                let tile = m.pop().unwrap();
+                (tile.title, tile.desc)
+            }
             Ok(_) => return 0,
             Err(_) => return 1,
         }
     };
     let verified = a.src_path.as_deref().and_then(|p| crate::resolve::verify(p, &a.name, &a.props));
-    let Some(path) = verified.or_else(|| crate::resolve::resolve(&title_tile, &a.name, &a.props, a.hint_dir.as_deref()))
-    else {
+    let found = verified.or_else(|| crate::resolve::resolve(&title_tile, &a.name, &a.props, a.hint_dir.as_deref()));
+    if found.is_none() && !crate::resolve::says_in_use(&tile_desc) {
         return 0;
-    };
+    }
     let verb = Verb::of(&title_tile);
-    ctx.path = path.to_string_lossy().into_owned();
+    ctx.path = found.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     ctx.title = title_tile;
     ctx.copy = verb == Verb::Copy;
     let desc = format!("{} {} {}", t("ui.cannot"), verb.label(), a.name);
@@ -1289,8 +1316,10 @@ pub fn run(a: Args) -> i32 {
         }
         let _ = SetFocus(Some(ctl(&*app, ID_LIST)));
 
-        let (path, ui) = (ctx.path.clone(), hwnd.0 as isize);
-        std::thread::spawn(move || post(ui, WM_APP_SCAN, scan::scan(&path)));
+        if !ctx.path.is_empty() {
+            let (path, ui) = (ctx.path.clone(), hwnd.0 as isize);
+            std::thread::spawn(move || post(ui, WM_APP_SCAN, scan::scan(&path)));
+        }
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
